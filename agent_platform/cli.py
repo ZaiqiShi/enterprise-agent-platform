@@ -67,7 +67,8 @@ def main() -> None:
                 )
 
                 try:
-                    answer = llm.chat(messages)
+                    result = llm.chat_with_usage(messages)
+                    answer = result.content
 
                 except LLMError as exc:
                     print("Error:", exc)
@@ -79,6 +80,16 @@ def main() -> None:
                 )
 
                 print("Assistant:", answer)
+
+                usage = result.usage
+
+                print(
+                    f"[Tokens] Input: {usage.prompt_tokens}, "
+                    f"Output: {usage.completion_tokens}, "
+                    f"Total: {usage.total_tokens}, "
+                    f"Reasoning: {usage.reasoning_tokens}, "
+                    f"Cached: {usage.cached_tokens}"
+                )
 
     except (ConfigError, LLMError) as exc:
         print("Error:", exc)

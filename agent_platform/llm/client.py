@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from agent_platform.config import LLMConfig
+from agent_platform.llm.models import ChatResult, TokenUsage
 
 
 class LLMError(Exception):
@@ -50,7 +51,15 @@ class LLMClient:
         self,
         messages: list[dict[str, str]],
     ) -> str:
-        """Send messages and return the model response."""
+        """Return only the model response text."""
+
+        return self.chat_with_usage(messages).content
+
+    def chat_with_usage(
+        self,
+        messages: list[dict[str, str]],
+    ) -> ChatResult:
+        """Return response text and token usage."""
 
         headers = {
             "Authorization": (
@@ -102,7 +111,14 @@ class LLMClient:
             if not content.strip():
                 raise ValueError
 
-            return content
+            usage = TokenUsage.from_api(
+                data.get("usage")
+            )
+
+            return ChatResult(
+                content=content,
+                usage=usage,
+            )
 
         except (
             ValueError,
