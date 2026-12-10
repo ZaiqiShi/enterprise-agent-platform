@@ -2,6 +2,11 @@
 
 import httpx
 
+from agent_platform.memory.budget import (
+    ContextBudgetError,
+    estimate_messages,
+)
+
 from agent_platform.config import ConfigError, load_config
 
 from agent_platform.llm.client import LLMClient, LLMError
@@ -27,6 +32,7 @@ def main() -> None:
                 "You are a helpful AI assistant."
             ),
             max_turns=5,
+            max_input_units=6000,
         )
 
         print("Model:", config.model)
@@ -62,15 +68,21 @@ def main() -> None:
                     print("Stored turns:", len(memory))
                     continue
 
-                messages = memory.build_messages(
-                    question
-                )
-
                 try:
+                    messages = memory.build_messages(
+                        question
+                    )
+
+                    print(
+                        f"[Context] Estimated units: "
+                        f"{estimate_messages(messages)}/"
+                        f"{memory.max_input_units}"
+                    )
+
                     result = llm.chat_with_usage(messages)
                     answer = result.content
 
-                except LLMError as exc:
+                except (LLMError, ContextBudgetError) as exc:
                     print("Error:", exc)
                     continue
 
