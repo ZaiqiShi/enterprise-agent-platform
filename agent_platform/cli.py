@@ -1,23 +1,86 @@
 """Command-line interface for the Agent platform."""
 
+from contextlib import closing
+from time import perf_counter
+
 import httpx
+
+from agent_platform.config import ConfigError, load_config
+from agent_platform.llm.client import LLMClient, LLMError
+from agent_platform.llm.models import ChatResult, TokenUsage
+
+from agent_platform.llm.streaming import (
+    TextDelta,
+    UsageEvent,
+    stream_chat,
+)
 
 from agent_platform.memory.budget import (
     ContextBudgetError,
     estimate_messages,
 )
 
-from agent_platform.config import ConfigError, load_config
-
-from agent_platform.llm.client import LLMClient, LLMError
-
 from agent_platform.memory.conversation import (
     ConversationMemory,
 )
 
 
+def stream_answer(
+    llm: LLMClient,
+    messages: list[dict[str, str]],
+) -> ChatResult:
+    """Display streamed text and collect the result."""
+
+    parts: list[str] = []
+    usage = TokenUsage()
+
+    started_at = perf_counter()
+    first_text_at: float | None = None
+
+    print("Assistant: ", end="", flush=True)
+
+    try:
+        with closing(stream_chat(llm, messages)) as events:
+
+            for event in events:
+
+                if isinstance(event, TextDelta):
+
+                    if first_text_at is None:
+                        first_text_at = perf_counter()
+
+                    parts.append(event.content)
+
+                    print(
+                        event.content,
+                        end="",
+                        flush=True,
+                    )
+
+                elif isinstance(event, UsageEvent):
+                    usage = event.usage
+
+    finally:
+        print()
+
+    elapsed = perf_counter() - started_at
+
+    if first_text_at is not None:
+        first_text_latency = first_text_at - started_at
+
+        print(
+            f"[Latency] First text: "
+            f"{first_text_latency:.3f}s, "
+            f"Total: {elapsed:.3f}s"
+        )
+
+    return ChatResult(
+        content="".join(parts),
+        usage=usage,
+    )
+
+
 def main() -> None:
-    """Run a multi-turn conversation."""
 
     print("=" * 50)
     print("Welcome to Enterprise Agent Platform")
@@ -28,14 +91,13 @@ def main() -> None:
         config = load_config()
 
         memory = ConversationMemory(
-            system_prompt=(
-                "You are a helpful AI assistant."
-            ),
+            system_prompt="You are a helpful AI assistant.",
             max_turns=5,
             max_input_units=6000,
         )
 
         print("Model:", config.model)
+        print("Mode: Streaming")
         print("Commands: /clear, /history, /exit")
 
         with httpx.Client(
@@ -79,8 +141,7 @@ def main() -> None:
                         f"{memory.max_input_units}"
                     )
 
-                    result = llm.chat_with_usage(messages)
-                    answer = result.content
+                    result = stream_answer(llm, messages)
 
                 except (LLMError, ContextBudgetError) as exc:
                     print("Error:", exc)
@@ -88,10 +149,8 @@ def main() -> None:
 
                 memory.add_turn(
                     question,
-                    answer,
+                    result.content,
                 )
-
-                print("Assistant:", answer)
 
                 usage = result.usage
 
