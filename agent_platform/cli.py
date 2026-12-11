@@ -4,7 +4,11 @@ from contextlib import closing
 from time import perf_counter
 from uuid import uuid4
 
+import logging
+
 import httpx
+
+from agent_platform.llm.retry import retry_events
 
 from agent_platform.config import ConfigError, load_config
 from agent_platform.observability import session_logger
@@ -30,6 +34,9 @@ from agent_platform.memory.conversation import (
 def stream_answer(
     llm: LLMClient,
     messages: list[dict[str, str]],
+    *,
+    logger: logging.Logger,
+    request_id: str,
 ) -> ChatResult:
     """Display streamed text and collect the result."""
 
@@ -41,8 +48,24 @@ def stream_answer(
 
     print("Assistant: ", end="", flush=True)
 
+    def log_retry(attempt, delay, reason):
+        logger.warning(
+            "request_retry",
+            extra={
+                "request_id": request_id,
+                "attempt": attempt,
+                "delay_ms": round(delay * 1000, 2),
+                "retry_reason": reason,
+            },
+        )
+
     try:
-        with closing(stream_chat(llm, messages)) as events:
+        with closing(
+            retry_events(
+                lambda: stream_chat(llm, messages),
+                on_retry=log_retry,
+            )
+        ) as events:
 
             for event in events:
 
@@ -153,7 +176,12 @@ def main() -> None:
                         f"{memory.max_input_units}"
                     )
 
-                    result = stream_answer(llm, messages)
+                    result = stream_answer(
+                        llm,
+                        messages,
+                        logger=logger,
+                        request_id=request_id,
+                    )
 
                 except (LLMError, ContextBudgetError) as exc:
 

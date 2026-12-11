@@ -2,7 +2,7 @@
 
 import json
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
 from dataclasses import dataclass
 
 import httpx
@@ -10,6 +10,10 @@ import httpx
 from agent_platform.llm.client import LLMClient, LLMError
 from agent_platform.llm.models import TokenUsage
 from agent_platform.llm.sse import iter_sse_data
+from agent_platform.llm.retry import (
+    RetryableLLMError,
+    parse_retry_after,
+)
 
 
 @dataclass(frozen=True)
@@ -116,7 +120,7 @@ def parse_chat_events(
 def stream_chat(
     llm: LLMClient,
     messages: list[dict[str, str]],
-) -> Iterator[StreamEvent]:
+) -> Generator[StreamEvent, None, None]:
     """Send a streaming chat request."""
 
     headers = {
@@ -135,6 +139,8 @@ def stream_chat(
         },
     }
 
+    response_started = False
+
     try:
         with llm.http_client.stream(
             "POST",
@@ -143,6 +149,8 @@ def stream_chat(
             json=payload,
             follow_redirects=False,
         ) as response:
+
+            response_started = True
 
             response.raise_for_status()
 
@@ -163,12 +171,40 @@ def stream_chat(
                 response.iter_lines()
             )
 
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+
+        if response_started:
+            raise LLMError(
+                "Streaming connection failed."
+            ) from None
+
+        reason = (
+            "connect_timeout"
+            if isinstance(exc, httpx.ConnectTimeout)
+            else "connect_error"
+        )
+
+        raise RetryableLLMError(
+            "Model connection could not be established.",
+            reason=reason,
+        ) from None
+
     except httpx.TimeoutException:
         raise LLMError(
             "Streaming request timed out."
         ) from None
 
     except httpx.HTTPStatusError as exc:
+
+        if exc.response.status_code == 429:
+            raise RetryableLLMError(
+                "LLM HTTP error: 429",
+                reason="rate_limited",
+                retry_after=parse_retry_after(
+                    exc.response.headers.get("Retry-After")
+                ),
+            ) from None
+
         raise LLMError(
             f"LLM HTTP error: {exc.response.status_code}"
         ) from None

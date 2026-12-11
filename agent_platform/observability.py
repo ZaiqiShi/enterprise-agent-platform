@@ -17,6 +17,7 @@ EVENTS = {
     "request_succeeded",
     "request_failed",
     "request_cancelled",
+    "request_retry",
 }
 
 SAFE_FIELDS = (
@@ -29,6 +30,9 @@ SAFE_FIELDS = (
     "reasoning_tokens",
     "cached_tokens",
     "error_type",
+    "attempt",
+    "delay_ms",
+    "retry_reason",
 )
 
 
