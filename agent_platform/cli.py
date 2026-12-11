@@ -2,10 +2,12 @@
 
 from contextlib import closing
 from time import perf_counter
+from uuid import uuid4
 
 import httpx
 
 from agent_platform.config import ConfigError, load_config
+from agent_platform.observability import session_logger
 from agent_platform.llm.client import LLMClient, LLMError
 from agent_platform.llm.models import ChatResult, TokenUsage
 
@@ -100,7 +102,7 @@ def main() -> None:
         print("Mode: Streaming")
         print("Commands: /clear, /history, /exit")
 
-        with httpx.Client(
+        with session_logger() as logger, httpx.Client(
             timeout=config.timeout,
             trust_env=False,
             follow_redirects=False,
@@ -130,6 +132,16 @@ def main() -> None:
                     print("Stored turns:", len(memory))
                     continue
 
+                request_id = uuid4().hex
+                request_started_at = perf_counter()
+
+                print("[Request ID]", request_id)
+
+                logger.info(
+                    "request_started",
+                    extra={"request_id": request_id},
+                )
+
                 try:
                     messages = memory.build_messages(
                         question
@@ -144,8 +156,34 @@ def main() -> None:
                     result = stream_answer(llm, messages)
 
                 except (LLMError, ContextBudgetError) as exc:
+
+                    log_method = (
+                        logger.warning
+                        if isinstance(exc, ContextBudgetError)
+                        else logger.error
+                    )
+
+                    log_method(
+                        "request_failed",
+                        extra={
+                            "request_id": request_id,
+                            "error_type": type(exc).__name__,
+                            "latency_ms": round(
+                                (perf_counter() - request_started_at)
+                                * 1000, 2
+                            ),
+                        },
+                    )
+
                     print("Error:", exc)
                     continue
+
+                except KeyboardInterrupt:
+                    logger.info(
+                        "request_cancelled",
+                        extra={"request_id": request_id},
+                    )
+                    raise
 
                 memory.add_turn(
                     question,
@@ -153,6 +191,23 @@ def main() -> None:
                 )
 
                 usage = result.usage
+
+                logger.info(
+                    "request_succeeded",
+                    extra={
+                        "request_id": request_id,
+                        "latency_ms": round(
+                            (perf_counter() - request_started_at)
+                            * 1000, 2
+                        ),
+                        "context_units": estimate_messages(messages),
+                        "prompt_tokens": usage.prompt_tokens,
+                        "completion_tokens": usage.completion_tokens,
+                        "total_tokens": usage.total_tokens,
+                        "reasoning_tokens": usage.reasoning_tokens,
+                        "cached_tokens": usage.cached_tokens,
+                    },
+                )
 
                 print(
                     f"[Tokens] Input: {usage.prompt_tokens}, "
