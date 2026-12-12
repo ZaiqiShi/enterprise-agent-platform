@@ -2,6 +2,8 @@
 
 from fastapi import FastAPI
 
+from agent_platform.api.routers import sessions, chat
+
 
 app = FastAPI(
     title="Enterprise Agent Platform",
@@ -12,8 +14,6 @@ app = FastAPI(
 
 @app.get("/")
 async def root() -> dict[str, str]:
-    """Return basic service information."""
-
     return {
         "service": "enterprise-agent-platform",
         "status": "running",
@@ -22,8 +22,17 @@ async def root() -> dict[str, str]:
 
 @app.get("/health")
 async def health() -> dict[str, str]:
-    """Basic application liveness endpoint."""
-
     return {
         "status": "ok",
     }
+
+
+app.include_router(
+    sessions.router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    chat.router,
+    prefix="/api/v1",
+)
